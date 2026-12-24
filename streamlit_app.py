@@ -85,15 +85,12 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ============== FUNCIONES ==============
-def replace_text_in_paragraph(paragraph, key, value):
-    """Sustituye un marcador sin alterar el formato del texto contiguo."""
-    placeholder = "{{" + key + "}}"
+def replace_text_in_paragraph(paragraph, values):
+    """Resuelve los marcadores originales, incluso si Word los divide entre runs."""
+    if "{{" not in paragraph.text:
+        return
     runs = paragraph.runs
     full_text = "".join(run.text for run in runs)
-    if placeholder not in full_text:
-        return
-
-    value_str = str(value) if value is not None else ""
     spans = []
     offset = 0
     for run in runs:
@@ -103,9 +100,10 @@ def replace_text_in_paragraph(paragraph, key, value):
         offset = end
 
     # Al recorrer de derecha a izquierda, los índices pendientes siguen vigentes.
-    start = full_text.rfind(placeholder)
-    while start >= 0:
-        stop = start + len(placeholder)
+    for match in reversed(list(re.finditer(r"\{\{(\w+)\}\}", full_text))):
+        start, stop = match.span()
+        value = values.get(match.group(1))
+        value_str = "" if pd.isna(value) else str(value)
         for run, run_start, run_end in spans:
             if run_end <= start or run_start >= stop:
                 continue
@@ -113,7 +111,6 @@ def replace_text_in_paragraph(paragraph, key, value):
             right = stop - run_start
             replacement = value_str if run_start <= start else ""
             run.text = run.text[:left] + replacement + run.text[right:]
-        start = full_text.rfind(placeholder, 0, start)
 
 
 def formatear_fecha_documento(valor=None):
@@ -136,23 +133,20 @@ def formatear_fecha_documento(valor=None):
 
 def diligenciar_documento(word_file, row):
     """Diligencia una plantilla Word con los valores de una fila de datos."""
-    row = row.copy()
-    row["hoy"] = formatear_fecha_documento(row.get("hoy"))
-    for campo, valor in LICENCIAS_FIJAS.items():
-        row[campo] = valor
+    values = row.to_dict()
+    values["hoy"] = formatear_fecha_documento(values.get("hoy"))
+    values.update(LICENCIAS_FIJAS)
     word_file.seek(0)
     doc = Document(word_file)
 
     for paragraph in doc.paragraphs:
-        for key in row.index:
-            replace_text_in_paragraph(paragraph, key, row[key])
+        replace_text_in_paragraph(paragraph, values)
 
     for table in doc.tables:
         for row_table in table.rows:
             for cell in row_table.cells:
                 for paragraph in cell.paragraphs:
-                    for key in row.index:
-                        replace_text_in_paragraph(paragraph, key, row[key])
+                    replace_text_in_paragraph(paragraph, values)
 
     return doc
 
@@ -688,6 +682,15 @@ def cargar_plantilla_carga_masiva_excel():
     return None, PLANTILLA_CARGA_MASIVA_EXCEL
 
 
+@st.cache_data
+def identificar_plantilla(contenido):
+    """Lee el código y la versión del encabezado, incluidos los cuadros de texto."""
+    encabezado = Document(io.BytesIO(contenido)).sections[0].header
+    texto = "".join(encabezado._element.xpath(".//w:t/text()"))
+    formato = re.search(r"CÓDIGO:\s*([\w-]+)\s*VERSIÓN:\s*(\d+)", texto)
+    return f"{formato[1]} · Versión {formato[2]}" if formato else ""
+
+
 def cargar_plantilla_precargada():
     """Carga la plantilla institucional por defecto desde el repositorio."""
     candidatos = [
@@ -1106,8 +1109,10 @@ st.markdown("##### 📝 Plantilla (Word)")
 plantilla_precargada, nombre_plantilla_precargada = cargar_plantilla_precargada()
 
 if plantilla_precargada:
+    identificacion = identificar_plantilla(plantilla_precargada.getvalue())
     st.success(f"✅ Plantilla precargada disponible: {nombre_plantilla_precargada}")
-    st.info("ℹ️ Se usará siempre la plantilla precargada por defecto.")
+    if identificacion:
+        st.caption(identificacion)
 else:
     st.warning("⚠️ No se encontró la plantilla precargada Plantilla.docx.")
 

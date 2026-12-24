@@ -1,5 +1,6 @@
 import ast
 import io
+import re
 from pathlib import Path
 import subprocess
 import unittest
@@ -28,6 +29,7 @@ class EstudiosTests(unittest.TestCase):
             app.secrets[key] = ''
         app.run()
         self.assertFalse(app.exception)
+        self.assertTrue(any('F1_P11_C · Versión 5' in c.value for c in app.caption))
         self.assertFalse(any('Requiere licencias' in radio.label for radio in app.radio))
         for field in app.text_input:
             if field.label.endswith('*') or field.label == 'Contratista':
@@ -63,7 +65,7 @@ class EstudiosTests(unittest.TestCase):
                  or (isinstance(n, ast.FunctionDef) and n.name in functions)]
         from datetime import datetime
         from zoneinfo import ZoneInfo
-        namespace = {'pd': pd, 'Document': Document, 'datetime': datetime, 'ZoneInfo': ZoneInfo}
+        namespace = {'re': re, 'pd': pd, 'Document': Document, 'datetime': datetime, 'ZoneInfo': ZoneInfo}
         exec(compile(ast.Module(body=nodes, type_ignores=[]), '<test>', 'exec'), namespace)
         for data in [{}, {'requiere_licencias_si': 'X', 'requiere_licencias_no': ''}]:
             with self.subTest(data=data):
@@ -80,7 +82,6 @@ class EstudiosTests(unittest.TestCase):
                 self.assertEqual(record['requiere_licencias_no'], 'X')
 
     def test_campos_y_formato_de_la_plantilla_real(self):
-        import re
         from docx import Document
         from datetime import datetime
         from zoneinfo import ZoneInfo
@@ -89,7 +90,7 @@ class EstudiosTests(unittest.TestCase):
         source = ast.parse((ROOT/'streamlit_app.py').read_text(encoding='utf-8'))
         names = {'replace_text_in_paragraph', 'formatear_fecha_documento', 'diligenciar_documento'}
         nodes = [n for n in source.body if isinstance(n, ast.FunctionDef) and n.name in names]
-        namespace = {'pd': pd, 'Document': Document, 'datetime': datetime, 'ZoneInfo': ZoneInfo,
+        namespace = {'re': re, 'pd': pd, 'Document': Document, 'datetime': datetime, 'ZoneInfo': ZoneInfo,
                      'LICENCIAS_FIJAS': {'requiere_licencias_si': '', 'requiere_licencias_no': 'X'}}
         exec(compile(ast.Module(body=nodes, type_ignores=[]), '<test>', 'exec'), namespace)
         columns = next(ast.literal_eval(n.value) for n in source.body if isinstance(n, ast.Assign)
@@ -108,13 +109,23 @@ class EstudiosTests(unittest.TestCase):
         for field in columns:
             if field != 'hoy':
                 self.assertIn(data[field], after)
-        original = next(p for p in template.paragraphs if '{{supervisor_cargo}}' in p.text)
-        filled = next(p for p in generated.paragraphs if data['supervisor_cargo'] in p.text)
-        original_runs = [run for run in original.runs if run.text and '{{' not in run.text]
-        self.assertTrue(original_runs)
-        self.assertEqual([(run.text, run.bold, run.italic) for run in original_runs],
-                         [(run.text, run.bold, run.italic) for run in filled.runs
-                          if run.text and data['supervisor_cargo'] not in run.text])
+        values = {**data, **namespace['LICENCIAS_FIJAS'], 'hoy': '03/04/2026'}
+        for original, filled in zip(template.paragraphs, generated.paragraphs):
+            expected = re.sub(r'\{\{(\w+)\}\}', lambda m: values[m[1]], original.text)
+            self.assertEqual(filled.text, expected)
+            for run, result in zip(original.runs, filled.runs):
+                if run.text and not any(c in run.text for c in '{}') and run.text not in markers:
+                    self.assertEqual((run.text, run.bold, run.italic),
+                                     (result.text, result.bold, result.italic))
+
+        partial = pd.Series({'contratista': 'Texto {{reviso}}', 'reviso': 'Equipo',
+                             'aprobo': float('nan')})
+        with filename.open('rb') as stream:
+            document = namespace['diligenciar_documento'](stream, partial)
+        self.assertEqual(document.paragraphs[1].text, 'Texto {{reviso}}')
+        self.assertIn('Revisó: Equipo', [p.text for p in document.paragraphs])
+        self.assertEqual(document.paragraphs[-1].text.strip(), 'Aprobó:')
+        self.assertNotIn('{{equivalencias}}', '\n'.join(p.text for p in document.paragraphs))
 
     def test_fecha_en_plantilla_real_carga_masiva(self):
         import pandas as pd
@@ -124,7 +135,7 @@ class EstudiosTests(unittest.TestCase):
         source = ast.parse((ROOT/'streamlit_app.py').read_text(encoding='utf-8'))
         names = {'replace_text_in_paragraph', 'formatear_fecha_documento', 'diligenciar_documento'}
         nodes = [n for n in source.body if isinstance(n, ast.FunctionDef) and n.name in names]
-        namespace = {'pd': pd, 'Document': Document, 'datetime': datetime, 'ZoneInfo': ZoneInfo,
+        namespace = {'re': re, 'pd': pd, 'Document': Document, 'datetime': datetime, 'ZoneInfo': ZoneInfo,
                      'LICENCIAS_FIJAS': {'requiere_licencias_si': '', 'requiere_licencias_no': 'X'}}
         exec(compile(ast.Module(body=nodes, type_ignores=[]), '<test>', 'exec'), namespace)
         today = datetime.now(ZoneInfo('America/Bogota')).strftime('%d/%m/%Y')
