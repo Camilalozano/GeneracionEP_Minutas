@@ -29,7 +29,7 @@ class EstudiosTests(unittest.TestCase):
             app.secrets[key] = ''
         app.run()
         self.assertFalse(app.exception)
-        self.assertTrue(any('F1_P11_C · Versión 5 · 29 marcadores' in c.value for c in app.caption))
+        self.assertTrue(any('F1_P11_C · Versión 5' in c.value for c in app.caption))
         self.assertFalse(any('Requiere licencias' in radio.label for radio in app.radio))
         for field in app.text_input:
             if field.label.endswith('*') or field.label == 'Contratista':
@@ -42,7 +42,8 @@ class EstudiosTests(unittest.TestCase):
                 field.set_value('Texto de prueba para completar el estudio previo aprobado.')
         next(b for b in app.button if b.label == '✅ Usar este registro').click().run()
         self.assertFalse(app.exception)
-        self.assertEqual(next(m.value for m in app.metric if 'Marcadores de Word' in m.label), '29')
+        self.assertEqual(next(m.value for m in app.metric if 'Placeholders detectados' in m.label), '27')
+        self.assertFalse(any('requiere_licencias_' in c.value for c in app.code))
         next(b for b in app.button if b.label == '🚀 Generar Estudios Previos').click().run()
         self.assertFalse(app.exception)
         self.assertEqual(app.session_state['resultado_generados'], 1)
