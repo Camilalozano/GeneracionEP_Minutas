@@ -684,11 +684,16 @@ def cargar_plantilla_carga_masiva_excel():
 
 @st.cache_data
 def identificar_plantilla(contenido):
-    """Lee el código y la versión del encabezado, incluidos los cuadros de texto."""
-    encabezado = Document(io.BytesIO(contenido)).sections[0].header
+    """Extrae la identificación y los marcadores del Word que se va a diligenciar."""
+    doc = Document(io.BytesIO(contenido))
+    encabezado = doc.sections[0].header
     texto = "".join(encabezado._element.xpath(".//w:t/text()"))
     formato = re.search(r"CÓDIGO:\s*([\w-]+)\s*VERSIÓN:\s*(\d+)", texto)
-    return f"{formato[1]} · Versión {formato[2]}" if formato else ""
+    identificacion = f"{formato[1]} · Versión {formato[2]}" if formato else ""
+    # Leer por párrafo para reconocer llaves divididas por Word, incluidas las tablas.
+    cuerpo = "\n".join(p.text for p in doc.element.body.xpath(".//w:p"))
+    marcadores = list(dict.fromkeys(re.findall(r"\{\{(\w+)\}\}", cuerpo)))
+    return identificacion, marcadores
 
 
 def cargar_plantilla_precargada():
@@ -1109,10 +1114,10 @@ st.markdown("##### 📝 Plantilla (Word)")
 plantilla_precargada, nombre_plantilla_precargada = cargar_plantilla_precargada()
 
 if plantilla_precargada:
-    identificacion = identificar_plantilla(plantilla_precargada.getvalue())
+    identificacion, marcadores = identificar_plantilla(plantilla_precargada.getvalue())
     st.success(f"✅ Plantilla precargada disponible: {nombre_plantilla_precargada}")
     if identificacion:
-        st.caption(identificacion)
+        st.caption(f"{identificacion} · {len(marcadores)} marcadores")
 else:
     st.warning("⚠️ No se encontró la plantilla precargada Plantilla.docx.")
 
@@ -1126,9 +1131,9 @@ if df is not None and word_file:
         with col2:
             st.metric("📊 Columnas/Variables", len(df.columns))
         with col3:
-            st.metric("🔤 Placeholders detectados", len(df.columns))
+            st.metric("🔤 Marcadores de Word", len(marcadores))
         st.dataframe(df, use_container_width=True, height=220)
-        placeholders = " | ".join([f"`{{{{{col}}}}}`" for col in df.columns])
+        placeholders = " | ".join(f"`{{{{{campo}}}}}`" for campo in marcadores)
         st.code(placeholders, language=None)
 
     st.markdown("### 👁️ Vista previa de la plantilla diligenciada")

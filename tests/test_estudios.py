@@ -29,7 +29,7 @@ class EstudiosTests(unittest.TestCase):
             app.secrets[key] = ''
         app.run()
         self.assertFalse(app.exception)
-        self.assertTrue(any('F1_P11_C · Versión 5' in c.value for c in app.caption))
+        self.assertTrue(any('F1_P11_C · Versión 5 · 29 marcadores' in c.value for c in app.caption))
         self.assertFalse(any('Requiere licencias' in radio.label for radio in app.radio))
         for field in app.text_input:
             if field.label.endswith('*') or field.label == 'Contratista':
@@ -41,6 +41,8 @@ class EstudiosTests(unittest.TestCase):
             if not field.disabled:
                 field.set_value('Texto de prueba para completar el estudio previo aprobado.')
         next(b for b in app.button if b.label == '✅ Usar este registro').click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(next(m.value for m in app.metric if 'Marcadores de Word' in m.label), '29')
         next(b for b in app.button if b.label == '🚀 Generar Estudios Previos').click().run()
         self.assertFalse(app.exception)
         self.assertEqual(app.session_state['resultado_generados'], 1)
@@ -50,7 +52,9 @@ class EstudiosTests(unittest.TestCase):
             from docx import Document
             document = Document(io.BytesIO(z.read(z.namelist()[0])))
             self.assertTrue(any('20/11/2026' in p.text for p in document.paragraphs))
-            self.assertFalse(any('{{hoy}}' in p.text for p in document.paragraphs))
+            self.assertFalse(any('{{' in p.text or '}}' in p.text for p in document.paragraphs))
+            self.assertEqual([p.text for p in document.paragraphs if p.text.startswith('5. JUSTIFICACIÓN')],
+                             ['5. JUSTIFICACIÓN DEL VALOR DEL CONTRATO'])
 
     def test_licencias_fijas_en_word_y_registros(self):
         import pandas as pd
